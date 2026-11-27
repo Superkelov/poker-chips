@@ -283,6 +283,17 @@ input:focus {
   transform: scale(0.98);
 }
 
+button:disabled,
+.btn-muted {
+  opacity: 0.48;
+  filter: grayscale(0.35);
+  box-shadow: none;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
 .btn-secondary {
   border: 1px solid var(--border-subtle);
   border-radius: 12px;

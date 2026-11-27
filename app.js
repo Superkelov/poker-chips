@@ -9,7 +9,8 @@
   const STORAGE_ROOM_PREFIX = "sk_poker_room_v1_";
   const STORAGE_RECENTS_KEY = "sk_poker_recents_v1";
 
-  let profile = loadProfile();
+  let profile = null;
+  profile = loadProfile();
   let currentRoomCode = null;
   let state = null;
   let syncConn = null;
@@ -77,7 +78,9 @@
       avatar: "🦈",
       sound: true,
     };
-    saveProfile(fresh);
+    try {
+      localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(fresh));
+    } catch (_) {}
     return fresh;
   }
 
@@ -300,6 +303,8 @@
     updateBrowserUrl(currentRoomCode);
 
     const localSaved = loadSavedRoomState(currentRoomCode);
+    const hadLocalTable =
+      !isNewRoom && !!localSaved && Array.isArray(localSaved.players) && localSaved.players.length > 0;
     if (isNewRoom || !localSaved) {
       state = Engine.createInitialState({
         roomCode: currentRoomCode,
@@ -346,11 +351,19 @@
         syncStatusPill.querySelector(".sync-label").textContent =
           status === "online" ? "Онлайн" : "Сеть...";
         if (status === "online") {
-          if (isNewRoom) {
+          if (isNewRoom || hadLocalTable) {
+            if (!isNewRoom) syncConn.publishAction(pendingSelfJoin);
             syncConn.publishState(state);
           } else {
             syncConn.publishAction(pendingSelfJoin);
             syncConn.requestSync();
+            setTimeout(() => {
+              if (state && !state.hostId && syncConn && syncConn.isConnected()) {
+                state.hostId = profile.id;
+                saveRoomStateLocal(state);
+                syncConn.publishState(state);
+              }
+            }, 1500);
           }
         }
       },
@@ -623,19 +636,37 @@
       if (state.undoStack && state.undoStack.length > 0) {
         html += '<button type="button" id="btn-undo" class="btn-secondary">↩ Отмена</button>';
       }
-      html += `<button type="button" id="btn-start-hand" class="btn-primary" ${
-        eligibleCount < 2 ? "disabled" : ""
-      }>${
-        eligibleCount < 2
-          ? "Ждём ещё игроков (мин. 2)"
-          : "🃏 Раздать карты (#" + (state.handNumber + 1) + ")"
-      }</button>`;
-      html += "</div></div>";
+      if (eligibleCount < 2) {
+        html += '<button type="button" id="btn-idle-invite" class="btn-primary">📲 Пригласить (QR)</button>';
+        html += '<button type="button" id="btn-idle-guest" class="btn-secondary">👤 + Гость</button>';
+      } else {
+        html += `<button type="button" id="btn-start-hand" class="btn-primary">🃏 Раздать карты (#${
+          state.handNumber + 1
+        })</button>`;
+      }
+      html += "</div>";
+      if (eligibleCount < 2) {
+        html +=
+          '<div style="text-align:center;font-size:12px;color:var(--text-muted);">Для старта нужно минимум 2 игрока с фишками</div>';
+      }
+      html += "</div>";
       controlsPanel.innerHTML = html;
 
       const btnStart = document.getElementById("btn-start-hand");
       if (btnStart) {
         btnStart.onclick = () => dispatchAction({ type: "START_HAND" });
+      }
+      const btnIdleInvite = document.getElementById("btn-idle-invite");
+      if (btnIdleInvite) {
+        btnIdleInvite.onclick = openInviteModal;
+      }
+      const btnIdleGuest = document.getElementById("btn-idle-guest");
+      if (btnIdleGuest) {
+        btnIdleGuest.onclick = () => {
+          openMenuModal();
+          const guestInp = document.getElementById("guest-name-input");
+          if (guestInp) guestInp.focus();
+        };
       }
       const btnUndo = document.getElementById("btn-undo");
       if (btnUndo) {
@@ -695,9 +726,9 @@
       if (state.undoStack && state.undoStack.length > 0) {
         html += '<button type="button" id="btn-undo" class="btn-secondary">↩ Назад</button>';
       }
-      html += `<button type="button" id="btn-award-pots" class="btn-primary" ${
-        allSelected ? "" : "disabled"
-      }>🏆 Отдать банк</button></div>`;
+      html += `<button type="button" id="btn-award-pots" class="btn-primary ${
+        allSelected ? "" : "btn-muted"
+      }">🏆 Отдать банк</button></div>`;
 
       controlsPanel.innerHTML = html;
 
@@ -717,8 +748,13 @@
 
       const btnAward = document.getElementById("btn-award-pots");
       if (btnAward) {
-        btnAward.onclick = () =>
+        btnAward.onclick = () => {
+          if (!allSelected) {
+            showToast("👆 Сначала нажмите на имя победителя выше!");
+            return;
+          }
           dispatchAction({ type: "AWARD_POTS", potWinners: selectedPotWinners });
+        };
       }
       const btnUndo = document.getElementById("btn-undo");
       if (btnUndo) {
